@@ -2,58 +2,51 @@ import { useState } from 'react'
 
 // ── Tax logic ─────────────────────────────────────────────────────────────────
 
-// India new-regime slabs 2024-25 (with 4% cess)
+// India new-regime slabs, tax year 2026-27. Non-residents get no section 87A rebate.
 function indiaNewRegimeTax(income) {
-  const slabs = [
-    [300000, 0],
-    [600000, 0.05],
-    [900000, 0.10],
-    [1200000, 0.15],
-    [1500000, 0.20],
-    [Infinity, 0.30],
-  ]
-  if (income <= 700000) return 0 // rebate u/s 87A
-  let tax = 0, prev = 0
-  for (const [limit, rate] of slabs) {
-    if (income <= prev) break
-    tax += Math.min(income - prev, limit - prev) * rate
-    prev = limit
+  const slabs = [[400000, 0], [800000, 0.05], [1200000, 0.10], [1600000, 0.15], [2000000, 0.20], [2400000, 0.25], [Infinity, 0.30]]
+  const slabTax = (x) => { let t = 0, prev = 0; for (const [limit, rate] of slabs) { if (x <= prev) break; t += (Math.min(x, limit) - prev) * rate; prev = limit } return t }
+  const bands = [[5000000, 0.10], [10000000, 0.15], [20000000, 0.25]]
+  let tax = slabTax(income)
+  for (let i = bands.length - 1; i >= 0; i--) {
+    const [limit, rate] = bands[i]
+    if (income > limit) {
+      const prevRate = i > 0 ? bands[i - 1][1] : 0
+      tax = Math.min(tax * (1 + rate), slabTax(limit) * (1 + prevRate) + (income - limit)) // surcharge with marginal relief
+      break
+    }
   }
   return tax * 1.04 // 4% cess
 }
 
-// India DTAA rates
-const DTAA_FD = 0.15
-const DTAA_DIV = 0.15
-const STCG_RATE = 0.15
-const LTCG_RATE = 0.10
-const LTCG_EXEMPTION = 100000
+// Salary gets the 75,000 standard deduction; rent gets the 30% deduction
+const indiaSlabIncome = (salary, rent) => Math.max(0, salary - 75000) + rent * 0.7
 
-// US federal 2024 brackets (single)
-function usFederalTax(income) {
-  const brackets = [
-    [11600, 0.10],
-    [47150 - 11600, 0.12],
-    [100525 - 47150, 0.22],
-    [191950 - 100525, 0.24],
-    [243725 - 191950, 0.32],
-    [609350 - 243725, 0.35],
-    [Infinity, 0.37],
-  ]
+// Interest: treaty rate 15%. Dividends: US treaty allows 25%, so India's 20% + cess applies; UK treaty 10%.
+const INT_RATE = 0.15
+const DIV_RATE_US = 0.208
+const DIV_RATE_UK = 0.10
+const STCG_RATE = 0.208 // 20% + cess, listed equity
+const LTCG_RATE = 0.13 // 12.5% + cess, listed equity
+const LTCG_EXEMPTION = 125000
+
+// US federal 2026 (single), after the 16,100 standard deduction
+function usFederalTax(gross) {
+  const income = gross - 16100
   if (income <= 0) return 0
+  const brackets = [[12400, 0.10], [38000, 0.12], [55300, 0.22], [96075, 0.24], [54450, 0.32], [384375, 0.35], [Infinity, 0.37]]
   let tax = 0, rem = income
   for (const [width, rate] of brackets) {
-    const chunk = Math.min(rem, width)
-    tax += chunk * rate
-    rem -= chunk
+    tax += Math.min(rem, width) * rate
+    rem -= width
     if (rem <= 0) break
   }
   return tax
 }
 
-// UK income tax + NI 2024-25
+// UK income tax 2026-27 (England, Wales and Northern Ireland)
 function ukIncomeTax(income) {
-  const PA = 12570
+  const PA = Math.max(0, 12570 - Math.max(0, income - 100000) / 2)
   if (income <= PA) return 0
   const taxable = income - PA
   let tax = 0
@@ -110,9 +103,9 @@ function USTab() {
   const totalIndiaIncome = indiaSalary + rentalIncome + fdInterest + dividends + stcg + ltcg
 
   // India tax
-  const indiaTaxOnSalaryRental = indiaNewRegimeTax(indiaSalary + rentalIncome)
-  const indiaTaxOnFD = fdInterest * DTAA_FD
-  const indiaTaxOnDiv = dividends * DTAA_DIV
+  const indiaTaxOnSalaryRental = indiaNewRegimeTax(indiaSlabIncome(indiaSalary, rentalIncome))
+  const indiaTaxOnFD = fdInterest * INT_RATE
+  const indiaTaxOnDiv = dividends * DIV_RATE_US
   const indiaTaxOnSTCG = stcg * STCG_RATE
   const ltcgTaxable = Math.max(0, ltcg - LTCG_EXEMPTION)
   const indiaTaxOnLTCG = ltcgTaxable * LTCG_RATE
@@ -144,9 +137,9 @@ function USTab() {
         <InputRow label="India Salary / Business Income" value={indiaSalary} onChange={setIndiaSalary} />
         <InputRow label="Rental Income" value={rentalIncome} onChange={setRentalIncome} note="(30% std deduction applied by ITD)" />
         <InputRow label="NRO FD Interest" value={fdInterest} onChange={setFdInterest} note="(15% DTAA rate)" />
-        <InputRow label="Dividends" value={dividends} onChange={setDividends} note="(15% DTAA rate)" />
+        <InputRow label="Dividends" value={dividends} onChange={setDividends} note="(20.8%)" />
         <InputRow label="Short-term Capital Gains" value={stcg} onChange={setStcg} note="(equity/MF)" />
-        <InputRow label="Long-term Capital Gains" value={ltcg} onChange={setLtcg} note="(₹1L exempt)" />
+        <InputRow label="Long-term Capital Gains" value={ltcg} onChange={setLtcg} note="(₹1.25L exempt)" />
 
         <h2 className="font-semibold text-gray-900 mt-6 mb-4 flex items-center gap-2">
           <span className="text-lg">🇺🇸</span> US Income
@@ -161,10 +154,10 @@ function USTab() {
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
           <h3 className="font-semibold text-gray-900 mb-3">🇮🇳 India Tax Liability</h3>
           <ResultRow label="Tax on salary + rental" value={fmtINR(indiaTaxOnSalaryRental)} />
-          {fdInterest > 0 && <ResultRow label={`FD Interest tax (${DTAA_FD*100}% DTAA)`} value={fmtINR(indiaTaxOnFD)} />}
-          {dividends > 0 && <ResultRow label={`Dividend tax (${DTAA_DIV*100}% DTAA)`} value={fmtINR(indiaTaxOnDiv)} />}
-          {stcg > 0 && <ResultRow label="STCG tax (15%)" value={fmtINR(indiaTaxOnSTCG)} />}
-          {ltcg > 0 && <ResultRow label={`LTCG tax (10%, above ₹${fmt(LTCG_EXEMPTION)} exempt)`} value={fmtINR(indiaTaxOnLTCG)} />}
+          {fdInterest > 0 && <ResultRow label={`FD Interest tax (${INT_RATE*100}% DTAA)`} value={fmtINR(indiaTaxOnFD)} />}
+          {dividends > 0 && <ResultRow label={`Dividend tax (${DIV_RATE_US*100}% DTAA)`} value={fmtINR(indiaTaxOnDiv)} />}
+          {stcg > 0 && <ResultRow label="STCG tax (20.8%)" value={fmtINR(indiaTaxOnSTCG)} />}
+          {ltcg > 0 && <ResultRow label={`LTCG tax (13%, above ₹${fmt(LTCG_EXEMPTION)} exempt)`} value={fmtINR(indiaTaxOnLTCG)} />}
           <ResultRow label="Total India Tax" value={fmtINR(totalIndiaTax)} highlight />
           <ResultRow label={`= ${fmtUSD(totalIndiaTax / usdRate)} at ₹${usdRate}/$`} value="" />
         </div>
@@ -249,9 +242,9 @@ function UKTab() {
   const totalIndiaIncome = indiaSalary + rentalIncome + fdInterest + dividends + stcg + ltcg
 
   // India tax
-  const indiaTaxOnSalaryRental = indiaNewRegimeTax(indiaSalary + rentalIncome)
-  const indiaTaxOnFD = fdInterest * DTAA_FD
-  const indiaTaxOnDiv = dividends * DTAA_DIV
+  const indiaTaxOnSalaryRental = indiaNewRegimeTax(indiaSlabIncome(indiaSalary, rentalIncome))
+  const indiaTaxOnFD = fdInterest * INT_RATE
+  const indiaTaxOnDiv = dividends * DIV_RATE_UK
   const indiaTaxOnSTCG = stcg * STCG_RATE
   const ltcgTaxable = Math.max(0, ltcg - LTCG_EXEMPTION)
   const indiaTaxOnLTCG = ltcgTaxable * LTCG_RATE
@@ -281,9 +274,9 @@ function UKTab() {
         <InputRow label="India Salary / Business Income" value={indiaSalary} onChange={setIndiaSalary} />
         <InputRow label="Rental Income" value={rentalIncome} onChange={setRentalIncome} note="(30% std deduction by ITD)" />
         <InputRow label="NRO FD Interest" value={fdInterest} onChange={setFdInterest} note="(15% DTAA rate)" />
-        <InputRow label="Dividends" value={dividends} onChange={setDividends} note="(15% DTAA rate)" />
+        <InputRow label="Dividends" value={dividends} onChange={setDividends} note="(10% treaty rate)" />
         <InputRow label="Short-term Capital Gains" value={stcg} onChange={setStcg} note="(equity/MF)" />
-        <InputRow label="Long-term Capital Gains" value={ltcg} onChange={setLtcg} note="(₹1L exempt)" />
+        <InputRow label="Long-term Capital Gains" value={ltcg} onChange={setLtcg} note="(₹1.25L exempt)" />
 
         <h2 className="font-semibold text-gray-900 mt-6 mb-4 flex items-center gap-2">
           <span className="text-lg">🇬🇧</span> UK Income
@@ -296,16 +289,16 @@ function UKTab() {
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
           <h3 className="font-semibold text-gray-900 mb-3">🇮🇳 India Tax Liability</h3>
           <ResultRow label="Tax on salary + rental" value={fmtINR(indiaTaxOnSalaryRental)} />
-          {fdInterest > 0 && <ResultRow label={`FD Interest (${DTAA_FD*100}% DTAA)`} value={fmtINR(indiaTaxOnFD)} />}
-          {dividends > 0 && <ResultRow label={`Dividends (${DTAA_DIV*100}% DTAA)`} value={fmtINR(indiaTaxOnDiv)} />}
-          {stcg > 0 && <ResultRow label="STCG (15%)" value={fmtINR(indiaTaxOnSTCG)} />}
-          {ltcg > 0 && <ResultRow label="LTCG (10%)" value={fmtINR(indiaTaxOnLTCG)} />}
+          {fdInterest > 0 && <ResultRow label={`FD Interest (${INT_RATE*100}% DTAA)`} value={fmtINR(indiaTaxOnFD)} />}
+          {dividends > 0 && <ResultRow label={`Dividends (${DIV_RATE_UK*100}% DTAA)`} value={fmtINR(indiaTaxOnDiv)} />}
+          {stcg > 0 && <ResultRow label="STCG (20.8%)" value={fmtINR(indiaTaxOnSTCG)} />}
+          {ltcg > 0 && <ResultRow label="LTCG (13%)" value={fmtINR(indiaTaxOnLTCG)} />}
           <ResultRow label="Total India Tax" value={fmtINR(totalIndiaTax)} highlight />
           <ResultRow label={`= ${fmtGBP(totalIndiaTax / gbpRate)} at ₹${gbpRate}/£`} value="" />
         </div>
 
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-          <h3 className="font-semibold text-gray-900 mb-3">🇬🇧 UK Tax (2024-25)</h3>
+          <h3 className="font-semibold text-gray-900 mb-3">🇬🇧 UK Tax (2026-27)</h3>
           <ResultRow label="UK income" value={fmtGBP(ukSalary)} />
           <ResultRow label={`India income (converted @ ₹${gbpRate})`} value={fmtGBP(indiaTotalGBP)} />
           <ResultRow label="UK tax before DTAA relief" value={fmtGBP(ukTaxOnUKSalary + ukTaxOnIndiaShare)} />
@@ -357,30 +350,11 @@ function UKTab() {
 // ── FAQ ───────────────────────────────────────────────────────────────────────
 
 const faqs = [
-  {
-    q: 'Why is FD interest taxed at 15% and not 30%?',
-    a: 'India has DTAA (Double Taxation Avoidance Agreements) with both the US and UK. Under these treaties, NRO FD interest and dividends are taxed at a reduced rate of 15% instead of the standard 30% TDS rate. You must provide a Tax Residency Certificate (TRC) to your bank to claim this rate.'
-  },
-  {
-    q: 'Do I have to pay tax in both countries on the same income?',
-    a: 'No — that\'s what DTAA prevents. You pay tax in India first, then claim a Foreign Tax Credit (FTC) against your US or UK liability. If India\'s rate is higher than the US/UK rate, you pay nothing extra abroad. If the US/UK rate is higher, you pay only the difference.'
-  },
-  {
-    q: 'What is FBAR and who needs to file it?',
-    a: 'FBAR (FinCEN 114) is a US requirement for citizens and residents who hold foreign bank accounts whose aggregate value exceeded $10,000 at any point in the year. It is separate from your tax return and filed with FinCEN, not the IRS. Penalties for non-filing can reach $10,000+ per violation.'
-  },
-  {
-    q: 'Should I switch from old tax regime to new for my India income?',
-    a: 'For most NRIs, the new regime is better because NRIs cannot claim HRA, LTA, 80C, or 80D deductions — the main benefits of the old regime. This calculator uses the new regime slabs. If you have significant 80C investments, run both scenarios with a CA.'
-  },
-  {
-    q: 'When is the ITR-2 filing deadline for NRIs?',
-    a: 'The standard deadline is July 31 of the assessment year (e.g., July 31, 2025 for FY 2024-25), extendable to December 31 with a belated return. If you have foreign assets (Schedule FA) and your India income exceeds the basic exemption, ITR-2 is mandatory — not optional.'
-  },
-  {
-    q: 'Is LTCG on Indian stocks taxable in the US/UK?',
-    a: 'Yes. In the US, Indian equity LTCG is treated as foreign-source income and taxed at US long-term capital gains rates (0%, 15%, or 20% depending on income). You claim FTC for the 10% paid in India. In the UK, Indian LTCG is subject to UK CGT rates after the £3,000 annual exempt amount.'
-  },
+  { q: 'What India rates does this use?', a: 'Tax year 2026-27: new regime slabs without the resident-only rebate, 15% on NRO interest, 20.8% on dividends for US residents and 10% for UK residents, 20.8% on short-term and 13% on long-term listed equity gains above Rs 1.25 lakh. Treaty rates need a Tax Residency Certificate and other paperwork.' },
+  { q: 'Do I have to pay tax in both countries on the same income?', a: 'Treaties generally let you credit India tax against the US or UK tax on the same income. The credit is limited to the US or UK tax on it.' },
+  { q: 'How accurate is the US or UK figure?', a: 'It is a rough estimate. It treats all India income as ordinary income, although gains and some dividends are often taxed at different rates, and it ignores state tax. New UK residents may qualify for the 4-year foreign income and gains regime, which replaced the remittance basis in April 2025.' },
+  { q: 'What is FBAR and who needs to file it?', a: 'FBAR (FinCEN 114) applies to US citizens and residents whose foreign accounts together exceed $10,000 at any time in the year.' },
+  { q: 'When is the Indian return due?', a: 'Check the due date for your tax year on incometax.gov.in, as it depends on your circumstances and can be extended.' },
 ]
 
 function FAQ() {
@@ -424,7 +398,7 @@ export default function App() {
         {/* Hero */}
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-900 mb-2">
-            🌏 Free NRI Tax Calculator 2024-25
+            🌏 Free NRI Tax Calculator 2026-27
           </h1>
           <p className="text-gray-500 text-base max-w-2xl mx-auto">
             Calculate your India tax liability and claim DTAA relief in the US or UK.
@@ -491,7 +465,7 @@ export default function App() {
       </main>
 
       <footer className="text-center text-xs text-gray-400 py-8 mt-4 border-t border-gray-100">
-        © 2024 Tabutility · For informational use only · Not legal or financial advice ·{' '}
+        © 2026 Tabutility · For informational use only · Not legal or financial advice ·{' '}
         <a href="https://tabutility.com" className="underline hover:text-gray-600">All Tools</a>
       </footer>
     </div>
